@@ -1,0 +1,168 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要发布的已有 tag，例如 v1.3.0"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Package extension and publish release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Resolve and validate version
+        id: version
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          VERSION="$(python3 -c "import json; print(json.load(open('manifest.json', encoding='utf-8'))['version'])")"
+          TAG="$RELEASE_TAG"
+
+          if [[ "$TAG" != "v$VERSION" ]]; then
+            echo "::error::Tag '$TAG' does not match manifest version 'v$VERSION'."
+            exit 1
+          fi
+
+          ZIP_NAME="bilibili-speed-control-${VERSION}.zip"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "zip_name=$ZIP_NAME" >> "$GITHUB_OUTPUT"
+          echo "### Release $TAG" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Manifest version: \`$VERSION\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Asset: \`$ZIP_NAME\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build extension zip
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          ZIP_NAME: ${{ steps.version.outputs.zip_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+
+          FILES=(
+            manifest.json
+            common.js
+            content.js
+            background.js
+            popup.html
+            popup.css
+            popup.js
+            options.html
+            options.css
+            options.js
+            icons
+            README.md
+          )
+
+          zip -r "dist/$ZIP_NAME" "${FILES[@]}" -x "*.DS_Store"
+          (
+            cd dist
+            sha256sum "$ZIP_NAME" > "$ZIP_NAME.sha256"
+          )
+
+      - name: Verify packaged extension
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          ZIP_NAME: ${{ steps.version.outputs.zip_name }}
+        run: |
+          set -euo pipefail
+          ZIP_PATH="dist/$ZIP_NAME"
+          export ZIP_PATH VERSION
+
+          test -s "$ZIP_PATH"
+          unzip -t "$ZIP_PATH"
+
+          python3 <<'PY'
+          import json
+          import os
+          import sys
+          import zipfile
+
+          zip_path = os.environ["ZIP_PATH"]
+          expected = os.environ["VERSION"]
+          required = {
+              "manifest.json",
+              "common.js",
+              "content.js",
+              "background.js",
+              "popup.html",
+              "popup.css",
+              "popup.js",
+              "options.html",
+              "options.css",
+              "options.js",
+              "icons/icon16.png",
+              "icons/icon32.png",
+              "icons/icon48.png",
+              "icons/icon128.png",
+          }
+
+          with zipfile.ZipFile(zip_path) as archive:
+              names = set(archive.namelist())
+              missing = required - names
+              if missing:
+                  print(f"Missing files in zip: {sorted(missing)}", file=sys.stderr)
+                  sys.exit(1)
+
+              manifest = json.loads(archive.read("manifest.json"))
+              if manifest.get("version") != expected:
+                  print(
+                      f"Manifest version mismatch: {manifest.get('version')} != {expected}",
+                      file=sys.stderr,
+                  )
+                  sys.exit(1)
+
+          print(f"Package verified: {zip_path}")
+          PY
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bilibili-speed-control-${{ steps.version.outputs.version }}
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          ZIP_NAME: ${{ steps.version.outputs.zip_name }}
+        run: |
+          set -euo pipefail
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; uploading assets with --clobber."
+            gh release upload "$TAG" "dist/$ZIP_NAME" "dist/$ZIP_NAME.sha256" --clobber
+          else
+            gh release create "$TAG" \
+              "dist/$ZIP_NAME" \
+              "dist/$ZIP_NAME.sha256" \
+              --title "B站倍速快捷键 $TAG" \
+              --generate-notes
+          fi

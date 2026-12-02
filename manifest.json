@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "B站倍速快捷键",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "X / C 微调并支持按住连续调节，Z 切换正常倍速；支持按视频记忆、自动恢复、快捷预设和工具栏倍速徽标。",
   "permissions": ["storage"],
   "host_permissions": ["*://*.bilibili.com/*", "*://bilibili.com/*"],

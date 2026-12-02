@@ -71,6 +71,8 @@ Chrome 的 `commands` 快捷键 API 不支持把单个字母注册为全局扩�
 
 ```
 bilibili-speed-control/
+├── .github/workflows/
+│   └── release.yml    # 自动打包发布 Release（不参与扩展 zip 打包）
 ├── manifest.json      # MV3 配置
 ├── common.js          # 共享默认值、设置校验、倍速格式化
 ├── content.js         # 视频检测、倍速控制、快捷键、自动记忆、页面提示
