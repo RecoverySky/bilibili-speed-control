@@ -1,14 +1,21 @@
 {
   "manifest_version": 3,
   "name": "B站倍速快捷键",
-  "version": "1.2.0",
-  "description": "在 B 站视频页用 X / C 微调播放速度，按住连续调节；按 Z 在正常倍速与自定义倍速之间切换。",
+  "version": "1.3.0",
+  "description": "X / C 微调并支持按住连续调节，Z 切换正常倍速；支持按视频记忆、自动恢复、快捷预设和工具栏倍速徽标。",
   "permissions": ["storage"],
   "host_permissions": ["*://*.bilibili.com/*", "*://bilibili.com/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
   "content_scripts": [
     {
       "matches": ["*://*.bilibili.com/*", "*://bilibili.com/*"],
-      "js": ["content.js"],
+      "js": ["common.js", "content.js"],
       "run_at": "document_start",
       "all_frames": false
     }

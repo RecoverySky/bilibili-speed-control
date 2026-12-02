@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>B站倍速设置</title>
+    <link rel="stylesheet" href="options.css">
+  </head>
+  <body>
+    <main class="page">
+      <header class="hero">
+        <div class="hero-brand">
+          <div class="mark" aria-hidden="true">
+            <span class="mark-play"></span>
+            <span class="mark-speed"></span>
+          </div>
+          <div>
+            <p class="eyebrow">BILIBILI SPEED</p>
+            <h1>B站倍速设置</h1>
+            <p class="subtitle">让每个视频记住你习惯的播放速度。</p>
+          </div>
+        </div>
+        <div class="hero-meta">
+          <span class="version" id="version">v1.3.0</span>
+          <span class="save-status" id="saveStatus" role="status">设置会自动保存</span>
+        </div>
+      </header>
+
+      <form id="settingsForm" novalidate>
+        <section class="card">
+          <div class="card-heading">
+            <div>
+              <h2>倍速恢复</h2>
+              <p>打开曾经调过速的视频时，自动回到上次的速度。</p>
+            </div>
+          </div>
+
+          <div class="row">
+            <div class="row-copy">
+              <label for="autoApply">自动恢复倍速</label>
+              <p>进入视频页、刷新或换集后自动应用记忆中的倍速。</p>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="autoApply">
+              <span class="switch-track" aria-hidden="true"></span>
+            </label>
+          </div>
+
+          <div class="row">
+            <div class="row-copy">
+              <label for="memoryScope">记忆范围</label>
+              <p>按视频单独记忆适合番剧、课程和不同 UP 主的内容。</p>
+            </div>
+            <select id="memoryScope">
+              <option value="per-video">按视频分别记忆</option>
+              <option value="global">全站统一记忆</option>
+              <option value="off">关闭视频记忆</option>
+            </select>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-heading">
+            <div>
+              <h2>调速手感</h2>
+              <p>按一次变化的幅度，以及按住 X / C 后的连续调节节奏。</p>
+            </div>
+          </div>
+
+          <div class="field-grid">
+            <label class="field">
+              <span class="field-label">调节步长</span>
+              <span class="field-hint">每按一次 X / C 变化多少</span>
+              <span class="input-unit">
+                <input type="number" id="step" min="0.01" max="1" step="0.01" inputmode="decimal">
+                <span>×</span>
+              </span>
+            </label>
+
+            <label class="field">
+              <span class="field-label">连续调节延迟</span>
+              <span class="field-hint">按住多久后开始连发，150–1000ms</span>
+              <span class="input-unit">
+                <input type="number" id="holdDelay" min="150" max="1000" step="50" inputmode="numeric">
+                <span>ms</span>
+              </span>
+            </label>
+
+            <label class="field">
+              <span class="field-label">连续调节间隔</span>
+              <span class="field-hint">连发时每一步的间隔，60–500ms</span>
+              <span class="input-unit">
+                <input type="number" id="holdInterval" min="60" max="500" step="10" inputmode="numeric">
+                <span>ms</span>
+              </span>
+            </label>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-heading">
+            <div>
+              <h2>显示</h2>
+              <p>控制播放器提示和浏览器工具栏上的信息。</p>
+            </div>
+          </div>
+
+          <div class="row">
+            <div class="row-copy">
+              <label for="showToast">播放器右下角速度提示</label>
+              <p>调节倍速时短暂显示当前速度。</p>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="showToast">
+              <span class="switch-track" aria-hidden="true"></span>
+            </label>
+          </div>
+
+          <div class="row">
+            <div class="row-copy">
+              <label for="showBadge">工具栏倍速徽标</label>
+              <p>扩展图标上显示 1.5 这样的当前倍速，正常 1.0× 时自动隐藏。</p>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="showBadge">
+              <span class="switch-track" aria-hidden="true"></span>
+            </label>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-heading memory-heading">
+            <div>
+              <h2>视频记忆</h2>
+              <p id="memoryCount">正在读取记忆…</p>
+            </div>
+            <button type="button" class="button button-danger" id="clearMemory">清除视频记忆</button>
+          </div>
+          <p class="memory-note">清除后不会重置当前视频正在使用的倍速，只影响下次打开时的自动恢复。</p>
+        </section>
+      </form>
+
+      <footer class="footer">
+        <button type="button" class="button button-ghost" id="resetDefaults">恢复默认设置</button>
+        <a class="button button-link" href="https://www.bilibili.com" target="_blank" rel="noreferrer">打开 B 站</a>
+        <span class="footer-note">快捷键：<kbd>X</kbd> 减速 · <kbd>C</kbd> 加速 · <kbd>Z</kbd> 正常 / 自定义</span>
+      </footer>
+    </main>
+
+    <script src="common.js"></script>
+    <script src="options.js"></script>
+  </body>
+</html>

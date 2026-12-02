@@ -19,11 +19,28 @@
             <p>快捷键控制台</p>
           </div>
         </div>
-        <div class="status" id="status" data-state="loading">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span id="statusText">连接中</span>
+        <div class="top-actions">
+          <div class="status" id="status" data-state="loading">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="statusText">连接中</span>
+          </div>
+          <button class="icon-button" id="openSettings" type="button" title="打开设置" aria-label="打开设置">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="M4 7h10M18 7h2M4 17h2M10 17h10"></path>
+              <circle cx="16" cy="7" r="2"></circle>
+              <circle cx="8" cy="17" r="2"></circle>
+            </svg>
+          </button>
         </div>
       </header>
+
+      <section class="video-info" id="videoInfo" hidden>
+        <p class="video-title" id="videoTitle"></p>
+        <div class="video-meta">
+          <span class="video-key" id="videoKeyLabel"></span>
+          <span class="memory-pill" id="memoryLabel" data-state="empty">未记忆</span>
+        </div>
+      </section>
 
       <section class="speed-card" aria-labelledby="speedLabel">
         <p class="eyebrow" id="speedLabel">当前播放速度</p>
@@ -36,7 +53,7 @@
 
       <div class="controls" aria-label="倍速调节">
         <button class="control" id="decrease" type="button" disabled>
-          <span class="control-main">−0.1</span>
+          <span class="control-main" id="decreaseMain">−0.1</span>
           <span class="control-sub">减速</span>
         </button>
         <button class="control control-reset" id="reset" type="button" disabled>
@@ -44,10 +61,18 @@
           <span class="control-sub">正常</span>
         </button>
         <button class="control" id="increase" type="button" disabled>
-          <span class="control-main">+0.1</span>
+          <span class="control-main" id="increaseMain">+0.1</span>
           <span class="control-sub">加速</span>
         </button>
       </div>
+
+      <section class="presets" aria-labelledby="presetsLabel">
+        <div class="presets-head">
+          <span id="presetsLabel">快捷倍速</span>
+          <span>单击切换</span>
+        </div>
+        <div class="preset-list" id="presetList"></div>
+      </section>
 
       <button class="toggle" id="toggle" type="button" disabled>
         <kbd>Z</kbd>
@@ -58,11 +83,11 @@
       <section class="key-guide" aria-label="快捷键说明">
         <div class="key-item">
           <kbd>X</kbd>
-          <span>减速 0.1×</span>
+          <span id="keyDecrease">减速 0.1×</span>
         </div>
         <div class="key-item">
           <kbd>C</kbd>
-          <span>提速 0.1×</span>
+          <span id="keyIncrease">提速 0.1×</span>
         </div>
         <div class="key-item">
           <kbd>Z</kbd>
@@ -81,6 +106,7 @@
       </footer>
     </main>
 
+    <script src="common.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

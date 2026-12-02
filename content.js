@@ -1,53 +1,60 @@
 /**
  * B站倍速快捷键
  *
- * X  : 播放速度 -0.1（按住连续减速）
- * C  : 播放速度 +0.1（按住连续加速）
+ * X  : 播放速度 -设定的步长（按住连续减速）
+ * C  : 播放速度 +设定的步长（按住连续加速）
  * Z  : 在 1.0 倍与上一次自定义倍速之间切换
  *
- * B 站播放器本身没有“裸键”扩展快捷键，所以这里在页面的捕获阶段监听
- * keydown；只有当前页面确实存在 <video> 时才拦截，输入框内不会触发。
+ * 支持按视频记忆、自动恢复、可配置步长/按住参数、工具栏倍速徽标。
  */
 (() => {
   'use strict';
 
-  const STEP = 0.1;
-  const MIN_RATE = 0.1;
-  const MAX_RATE = 16;
-  const NORMAL_RATE = 1;
-  const DEFAULT_CUSTOM_RATE = 1.5;
-  const STORAGE_KEY = 'biliSpeedCustomRate';
-  const TOAST_ID = 'bili-speed-hotkeys-toast';
-  const HOLD_DELAY_MS = 350;
-  const HOLD_INTERVAL_MS = 120;
+  const {
+    RATE_MIN,
+    RATE_MAX,
+    NORMAL_RATE,
+    DEFAULT_CUSTOM_RATE,
+    STORAGE,
+    DEFAULT_SETTINGS,
+    roundRate,
+    clampRate,
+    isNormal,
+    formatRate,
+    sanitizeSettings,
+    sanitizeVideoRates,
+    pruneVideoRates,
+  } = globalThis.BiliSpeed;
+
+  let settings = sanitizeSettings(DEFAULT_SETTINGS);
+  let videoRates = {};
+  let settingsLoaded = false;
+  let videoRatesLoaded = false;
+  let customRate = DEFAULT_CUSTOM_RATE;
+  let customRateTouched = false;
+  let userHasAdjusted = false;
+  let lastAutoApplied = false;
+  let currentVideoKey = '';
+  let lastHref = location.href;
 
   let video = null;
   let desiredRate = null;
-  let customRate = DEFAULT_CUSTOM_RATE;
-  let customRateTouched = false;
-  let holdKey = null;
-  let holdDelayTimer = 0;
-  let holdIntervalTimer = 0;
+  let suppressAutoRateChangeUntil = 0;
+
   let toastHost = null;
   let toastValue = null;
   let toastNote = null;
   let toastTimer = 0;
-  let scanTimer = 0;
+
+  let holdKey = null;
+  let holdDelayTimer = 0;
+  let holdIntervalTimer = 0;
+
+  let videoRatesSaveTimer = 0;
+  let locationPollTimer = 0;
+  let badgePublishTimer = 0;
   let observer = null;
-
-  const roundRate = (value) => Math.round(value * 100) / 100;
-
-  const clampRate = (value) => {
-    if (!Number.isFinite(value)) return NORMAL_RATE;
-    return Math.min(MAX_RATE, Math.max(MIN_RATE, roundRate(value)));
-  };
-
-  const isNormal = (value) => Math.abs(value - NORMAL_RATE) < 0.001;
-
-  const formatRate = (value) => {
-    const text = roundRate(value).toFixed(2).replace(/0$/, '');
-    return `${text}×`;
-  };
+  let scanTimer = 0;
 
   function isEditableTarget(target) {
     let element = target && target.nodeType === 1 ? target : target?.parentElement;
@@ -74,6 +81,130 @@
     return false;
   }
 
+  function getVideoKey() {
+    try {
+      const url = new URL(location.href);
+      const path = url.pathname;
+      const page = url.searchParams.get('p');
+      const part = page && /^\d+$/.test(page) && page !== '1' ? `:p${page}` : '';
+
+      const bv = path.match(/\/video\/(BV[0-9A-Za-z]+)/i);
+      if (bv) return `bv:${bv[1].toUpperCase()}${part}`;
+
+      const av = path.match(/\/video\/av(\d+)/i);
+      if (av) return `av:${av[1]}${part}`;
+
+      const ep = path.match(/\/(?:bangumi|cheese)\/play\/(ep\d+)/i);
+      if (ep) return `ep:${ep[1].toLowerCase()}`;
+
+      const ss = path.match(/\/(?:bangumi|cheese)\/play\/(ss\d+)/i);
+      if (ss) return `ss:${ss[1].toLowerCase()}`;
+
+      const bvid = url.searchParams.get('bvid');
+      if (bvid && /^BV[0-9A-Za-z]+$/i.test(bvid)) {
+        return `bv:${bvid.toUpperCase()}${part}`;
+      }
+
+      return `page:${url.hostname}${path}`;
+    } catch {
+      return '';
+    }
+  }
+
+  function getVideoKeyLabel(key) {
+    if (!key) return '';
+    if (key === '__global__') return '全站统一';
+
+    if (key.startsWith('bv:')) {
+      const [, bv, part] = key.split(':');
+      return `${bv}${part ? ` · ${part.toUpperCase()}` : ''}`;
+    }
+    if (key.startsWith('av:')) return `av${key.slice(3)}`;
+    if (key.startsWith('ep:')) return key.slice(3).toUpperCase();
+    if (key.startsWith('ss:')) return key.slice(3).toUpperCase();
+    return '当前页面';
+  }
+
+  function getVideoTitle() {
+    const title = String(document.title || '')
+      .replace(/\s*[_\-|]\s*哔哩哔哩.*$/i, '')
+      .trim();
+    if (title) return title.slice(0, 160);
+
+    const heading = document.querySelector('h1')?.textContent?.trim();
+    return heading ? heading.slice(0, 160) : '';
+  }
+
+  function getActiveRecord() {
+    if (settings.memoryScope === 'off' || !currentVideoKey) return null;
+    const key = settings.memoryScope === 'global' ? '__global__' : currentVideoKey;
+    return videoRates[key] || null;
+  }
+
+  function syncVideoContext() {
+    const key = getVideoKey();
+    if (key === currentVideoKey) return false;
+
+    currentVideoKey = key;
+    userHasAdjusted = false;
+    lastAutoApplied = false;
+    return true;
+  }
+
+  function restoreForCurrentVideo() {
+    if (!settingsLoaded || !videoRatesLoaded || !video || !currentVideoKey) return false;
+    if (userHasAdjusted) return false;
+
+    const record = getActiveRecord();
+    if (!record) return false;
+
+    if (Number.isFinite(Number(record.customRate))) {
+      customRate = clampRate(record.customRate);
+      customRateTouched = true;
+    }
+
+    if (!settings.autoApply) return false;
+
+    const rate = clampRate(record.rate);
+    desiredRate = rate;
+    suppressAutoRateChangeUntil = Date.now() + 600;
+
+    try {
+      if (Math.abs(video.playbackRate - rate) > 0.0005) {
+        video.playbackRate = rate;
+      }
+    } catch {
+      return false;
+    }
+
+    lastAutoApplied = true;
+    publishBadge();
+    return true;
+  }
+
+  function applyCarryRate() {
+    if (!video || desiredRate === null || isNormal(desiredRate)) return;
+    if (Math.abs(video.playbackRate - desiredRate) < 0.001) return;
+
+    suppressAutoRateChangeUntil = Date.now() + 600;
+    try {
+      video.playbackRate = desiredRate;
+    } catch {
+      // 下一次按键或元数据事件再尝试。
+    }
+  }
+
+  function ensureVideoContext() {
+    if (!video) return;
+
+    const changed = syncVideoContext();
+    if (!changed) return;
+
+    const restored = restoreForCurrentVideo();
+    if (!restored) applyCarryRate();
+    publishBadge();
+  }
+
   function attachVideo(nextVideo) {
     if (video === nextVideo) return;
 
@@ -84,24 +215,18 @@
 
     video = nextVideo;
 
-    if (video) {
-      video.addEventListener('ratechange', onRateChange);
-      video.addEventListener('loadedmetadata', onLoadedMetadata);
-
-      // 换集后如果新视频已经加载完成，直接恢复本次会话选中的倍速。
-      if (
-        desiredRate !== null &&
-        !isNormal(desiredRate) &&
-        video.readyState >= 1 &&
-        Math.abs(video.playbackRate - desiredRate) > 0.001
-      ) {
-        try {
-          video.playbackRate = desiredRate;
-        } catch {
-          // 下一次按键或 loadedmetadata 会再尝试。
-        }
-      }
+    if (!video) {
+      publishBadge();
+      return;
     }
+
+    video.addEventListener('ratechange', onRateChange);
+    video.addEventListener('loadedmetadata', onLoadedMetadata);
+
+    const changed = syncVideoContext();
+    const restored = changed ? restoreForCurrentVideo() : false;
+    if (!restored) applyCarryRate();
+    publishBadge();
   }
 
   function findBestVideo() {
@@ -143,13 +268,52 @@
 
   function persistCustomRate() {
     try {
-      chrome.storage.local.set({ [STORAGE_KEY]: customRate }, () => {
-        // 读取 lastError 可以避免扩展重载后产生未处理的错误。
+      chrome.storage.local.set({ [STORAGE.custom]: customRate }, () => {
         void chrome.runtime.lastError;
       });
     } catch {
       // 扩展被重新加载后，旧页面里的 chrome API 可能已经失效。
     }
+  }
+
+  function recordCurrentVideo(rate, custom) {
+    if (!settingsLoaded || settings.memoryScope === 'off') return;
+
+    const key = settings.memoryScope === 'global' ? '__global__' : currentVideoKey;
+    if (!key) return;
+
+    videoRates[key] = {
+      rate: clampRate(rate),
+      customRate: clampRate(custom),
+      updatedAt: Date.now(),
+    };
+    scheduleVideoRatesSave();
+  }
+
+  function flushVideoRates() {
+    if (!videoRatesLoaded) return;
+
+    if (videoRatesSaveTimer) {
+      window.clearTimeout(videoRatesSaveTimer);
+      videoRatesSaveTimer = 0;
+    }
+
+    const snapshot = pruneVideoRates(videoRates);
+    videoRates = snapshot;
+
+    try {
+      chrome.storage.local.set({ [STORAGE.videos]: snapshot }, () => {
+        void chrome.runtime.lastError;
+      });
+    } catch {
+      // 忽略失效的扩展上下文。
+    }
+  }
+
+  function scheduleVideoRatesSave() {
+    if (!videoRatesLoaded) return;
+    if (videoRatesSaveTimer) window.clearTimeout(videoRatesSaveTimer);
+    videoRatesSaveTimer = window.setTimeout(flushVideoRates, 350);
   }
 
   function rememberCustomRate(value) {
@@ -160,15 +324,50 @@
     persistCustomRate();
   }
 
-  function loadCustomRate() {
+  function loadStorage() {
+    const defaults = {
+      [STORAGE.settings]: DEFAULT_SETTINGS,
+      [STORAGE.custom]: DEFAULT_CUSTOM_RATE,
+      [STORAGE.videos]: {},
+    };
+
     try {
-      chrome.storage.local.get({ [STORAGE_KEY]: DEFAULT_CUSTOM_RATE }, (stored) => {
-        if (chrome.runtime.lastError || customRateTouched) return;
-        const value = Number(stored?.[STORAGE_KEY]);
-        if (Number.isFinite(value)) customRate = clampRate(value);
+      chrome.storage.local.get(defaults, (stored) => {
+        if (!chrome.runtime.lastError) {
+          settings = sanitizeSettings(stored[STORAGE.settings]);
+
+          if (!customRateTouched) {
+            const legacy = Number(stored[STORAGE.custom]);
+            if (Number.isFinite(legacy)) customRate = clampRate(legacy);
+          }
+
+          videoRates = sanitizeVideoRates(stored[STORAGE.videos]);
+        }
+
+        if (settingsLoaded && videoRatesLoaded) return;
+        settingsLoaded = true;
+        videoRatesLoaded = true;
+
+        if (video) {
+          const restored = restoreForCurrentVideo();
+          if (!restored) applyCarryRate();
+        }
+        publishBadge();
       });
     } catch {
-      // 忽略存储不可用的情况，扩展的快捷键仍然可用。
+      settingsLoaded = true;
+      videoRatesLoaded = true;
+    }
+  }
+
+  function hideToast() {
+    if (toastTimer) {
+      window.clearTimeout(toastTimer);
+      toastTimer = 0;
+    }
+    if (toastHost) {
+      toastHost.style.opacity = '0';
+      toastHost.style.transform = 'translateY(8px)';
     }
   }
 
@@ -176,7 +375,7 @@
     if (toastHost?.isConnected) return toastHost;
 
     const host = document.createElement('div');
-    host.id = TOAST_ID;
+    host.id = 'bili-speed-hotkeys-toast';
     host.setAttribute('aria-live', 'polite');
     host.style.cssText = [
       'all: initial',
@@ -238,6 +437,8 @@
   }
 
   function showToast(rate, note) {
+    if (!settings.showToast) return;
+
     const host = ensureToast();
     const fullscreenElement = document.fullscreenElement || document.webkitFullscreenElement;
     const parent = fullscreenElement && fullscreenElement.tagName !== 'VIDEO'
@@ -263,14 +464,38 @@
     }, 1400);
   }
 
+  function publishBadge() {
+    if (!settingsLoaded) return;
+
+    if (badgePublishTimer) window.clearTimeout(badgePublishTimer);
+    badgePublishTimer = window.setTimeout(() => {
+      badgePublishTimer = 0;
+      const rate = video ? roundRate(video.playbackRate) : NORMAL_RATE;
+      const visible = settings.showBadge && Boolean(video);
+      try {
+        chrome.runtime.sendMessage({ type: 'SPEED_BADGE', rate, visible }, () => {
+          void chrome.runtime.lastError;
+        });
+      } catch {
+        // 忽略扩展上下文失效。
+      }
+    }, 80);
+  }
+
   function applyRate(value, options = {}) {
     const currentVideo = getVideo();
     if (!currentVideo) return false;
 
     const next = clampRate(value);
+    const userInitiated = options.userInitiated !== false;
     const previous = desiredRate;
+
     desiredRate = next;
-    customRateTouched = true;
+    if (userInitiated) {
+      userHasAdjusted = true;
+      customRateTouched = true;
+      lastAutoApplied = false;
+    }
 
     try {
       if (Math.abs(currentVideo.playbackRate - next) > 0.0005) {
@@ -282,8 +507,18 @@
       return false;
     }
 
-    if (!isNormal(next)) rememberCustomRate(next);
+    if (!isNormal(next)) {
+      customRate = next;
+      customRateTouched = true;
+      persistCustomRate();
+    }
+
+    if (userInitiated) {
+      recordCurrentVideo(next, customRate);
+    }
+
     if (!options.silent) showToast(next, options.note);
+    publishBadge();
     return true;
   }
 
@@ -292,7 +527,7 @@
     if (!currentVideo) return { ok: false, error: '当前页面没有找到视频' };
 
     const current = roundRate(currentVideo.playbackRate);
-    const next = clampRate(Math.round((current + delta) * 10) / 10);
+    const next = clampRate(roundRate(current + delta));
 
     if (Math.abs(next - current) < 0.0005) {
       showToast(next, delta > 0 ? '已是最大倍速' : '已是最低倍速');
@@ -305,6 +540,7 @@
 
   function stopHold() {
     holdKey = null;
+
     if (holdDelayTimer) {
       window.clearTimeout(holdDelayTimer);
       holdDelayTimer = 0;
@@ -313,6 +549,7 @@
       window.clearInterval(holdIntervalTimer);
       holdIntervalTimer = 0;
     }
+    if (videoRatesSaveTimer) flushVideoRates();
   }
 
   function startHold(key) {
@@ -325,10 +562,11 @@
 
       holdIntervalTimer = window.setInterval(() => {
         if (holdKey !== key) return;
-        const result = adjustBy(key === 'x' ? -STEP : STEP);
+        const delta = key === 'x' ? -settings.step : settings.step;
+        const result = adjustBy(delta);
         if (!result.ok || result.limit) stopHold();
-      }, HOLD_INTERVAL_MS);
-    }, HOLD_DELAY_MS);
+      }, settings.holdInterval);
+    }, settings.holdDelay);
   }
 
   function onKeyUp(event) {
@@ -350,7 +588,7 @@
     const current = roundRate(currentVideo.playbackRate);
 
     if (isNormal(current)) {
-      const restore = !isNormal(customRate) && customRate >= MIN_RATE && customRate <= MAX_RATE
+      const restore = !isNormal(customRate) && customRate >= RATE_MIN && customRate <= RATE_MAX
         ? customRate
         : DEFAULT_CUSTOM_RATE;
       if (!applyRate(restore)) return { ok: false, error: '无法修改播放速度' };
@@ -368,13 +606,21 @@
     if (!video) return;
 
     const rate = roundRate(video.playbackRate);
+    const quiet = Date.now() < suppressAutoRateChangeUntil;
 
     // 切换清晰度/换集时播放器常会短暂把速度重置为 1；
     // 此时先忽略，等 loadedmetadata 后再恢复扩展设置的速度。
     if (video.readyState < 1 && desiredRate !== null && !isNormal(desiredRate)) return;
 
     desiredRate = rate;
+    if (!quiet) {
+      userHasAdjusted = true;
+      lastAutoApplied = false;
+    }
+
     if (!isNormal(rate)) rememberCustomRate(rate);
+    recordCurrentVideo(rate, customRate);
+    publishBadge();
   }
 
   function onLoadedMetadata() {
@@ -382,6 +628,7 @@
     if (isNormal(desiredRate)) return;
     if (Math.abs(video.playbackRate - desiredRate) < 0.001) return;
 
+    suppressAutoRateChangeUntil = Date.now() + 600;
     try {
       video.playbackRate = desiredRate;
     } catch {
@@ -390,7 +637,10 @@
   }
 
   function getState() {
-    const currentVideo = getVideo();
+    ensureVideoContext();
+
+    const currentVideo = video;
+    const record = getActiveRecord();
     return {
       ok: Boolean(currentVideo),
       hasVideo: Boolean(currentVideo),
@@ -398,6 +648,17 @@
       customRate,
       desiredRate,
       isNormal: currentVideo ? isNormal(currentVideo.playbackRate) : true,
+      title: getVideoTitle(),
+      videoKey: currentVideoKey,
+      videoLabel: getVideoKeyLabel(currentVideoKey),
+      memoryRate: record ? record.rate : null,
+      memoryCustomRate: record ? record.customRate : null,
+      isMemoryRecord: Boolean(record),
+      autoApplied: lastAutoApplied,
+      step: settings.step,
+      autoApply: settings.autoApply,
+      memoryScope: settings.memoryScope,
+      settings: { ...settings },
     };
   }
 
@@ -422,6 +683,8 @@
     // 按住后的连续调节由 startHold 的定时器负责。
     if (event.repeat) return;
 
+    ensureVideoContext();
+
     if (key === 'z') {
       stopHold();
       toggleRate();
@@ -429,7 +692,7 @@
     }
 
     stopHold();
-    const delta = key === 'x' ? -STEP : STEP;
+    const delta = key === 'x' ? -settings.step : settings.step;
     const result = adjustBy(delta);
     if (result.ok && !result.limit) startHold(key);
   }
@@ -443,13 +706,22 @@
         return false;
 
       case 'ADJUST': {
-        const delta = Number(message.delta);
-        const result = Number.isFinite(delta) ? adjustBy(delta) : { ok: false, error: '无效的调节步长' };
+        ensureVideoContext();
+        const direction = Number(message.direction);
+        const rawDelta = Number(message.delta);
+        const delta = direction === 1 || direction === -1
+          ? direction * settings.step
+          : rawDelta;
+
+        const result = Number.isFinite(delta)
+          ? adjustBy(delta)
+          : { ok: false, error: '无效的调节步长' };
         sendResponse({ ...getState(), ...result });
         return false;
       }
 
       case 'SET_RATE': {
+        ensureVideoContext();
         const rate = Number(message.rate);
         if (!Number.isFinite(rate)) {
           sendResponse({ ...getState(), ok: false, error: '无效的倍速' });
@@ -461,12 +733,14 @@
       }
 
       case 'TOGGLE': {
+        ensureVideoContext();
         const result = toggleRate();
         sendResponse({ ...getState(), ...result });
         return false;
       }
 
       case 'RESET': {
+        ensureVideoContext();
         const ok = applyRate(NORMAL_RATE, { note: '正常倍速' });
         sendResponse({ ...getState(), ok });
         return false;
@@ -475,6 +749,55 @@
       default:
         return false;
     }
+  }
+
+  function onStorageChanged(changes, area) {
+    if (area !== 'local') return;
+
+    if (changes[STORAGE.settings]) {
+      const previous = settings;
+      settings = sanitizeSettings(changes[STORAGE.settings].newValue);
+
+      if (!settings.showToast) hideToast();
+      publishBadge();
+
+      if (settings.autoApply && !previous.autoApply && video && !userHasAdjusted) {
+        const restored = restoreForCurrentVideo();
+        if (!restored) applyCarryRate();
+      }
+    }
+
+    if (changes[STORAGE.custom] && !customRateTouched) {
+      const value = Number(changes[STORAGE.custom].newValue);
+      if (Number.isFinite(value)) customRate = clampRate(value);
+    }
+
+    if (changes[STORAGE.videos]) {
+      const next = sanitizeVideoRates(changes[STORAGE.videos].newValue);
+      if (Object.keys(next).length === 0) {
+        videoRates = {};
+        if (videoRatesSaveTimer) {
+          window.clearTimeout(videoRatesSaveTimer);
+          videoRatesSaveTimer = 0;
+        }
+      } else if (!videoRatesSaveTimer) {
+        videoRates = next;
+      }
+    }
+  }
+
+  function checkLocation() {
+    if (location.href === lastHref) return;
+    lastHref = location.href;
+
+    if (!video) return;
+
+    const changed = syncVideoContext();
+    if (!changed) return;
+
+    const restored = restoreForCurrentVideo();
+    if (!restored) applyCarryRate();
+    publishBadge();
   }
 
   function scheduleScan() {
@@ -488,24 +811,35 @@
   function setupDom() {
     getVideo();
 
-    if (!document.documentElement || observer) return;
-    observer = new MutationObserver(scheduleScan);
-    observer.observe(document.documentElement, { childList: true, subtree: true });
+    if (document.documentElement && !observer) {
+      observer = new MutationObserver(scheduleScan);
+      observer.observe(document.documentElement, { childList: true, subtree: true });
+    }
+
+    if (!locationPollTimer) {
+      locationPollTimer = window.setInterval(checkLocation, 1000);
+    }
   }
 
   try {
     chrome.runtime.onMessage.addListener(onMessage);
+    chrome.storage.onChanged.addListener(onStorageChanged);
   } catch {
-    // 非扩展环境（例如本地预览页面）下不注册消息监听。
+    // 非扩展环境（例如本地预览页面）下不注册扩展监听。
   }
 
   window.addEventListener('keydown', onKeyDown, true);
   window.addEventListener('keyup', onKeyUp, true);
   window.addEventListener('blur', stopHold, true);
+  window.addEventListener('pagehide', flushVideoRates, true);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) stopHold();
+    if (document.hidden) {
+      stopHold();
+      flushVideoRates();
+    }
   });
-  loadCustomRate();
+
+  loadStorage();
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', setupDom, { once: true });
