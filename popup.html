@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>B站倍速快捷键</title>
+    <link rel="stylesheet" href="popup.css">
+  </head>
+  <body>
+    <main class="app">
+      <header class="topbar">
+        <div class="brand">
+          <div class="mark" aria-hidden="true">
+            <span class="mark-play"></span>
+            <span class="mark-speed"></span>
+          </div>
+          <div class="brand-copy">
+            <h1>B站倍速</h1>
+            <p>快捷键控制台</p>
+          </div>
+        </div>
+        <div class="status" id="status" data-state="loading">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="statusText">连接中</span>
+        </div>
+      </header>
+
+      <section class="speed-card" aria-labelledby="speedLabel">
+        <p class="eyebrow" id="speedLabel">当前播放速度</p>
+        <div class="speed-line">
+          <span class="speed-value" id="speedValue">--</span>
+          <span class="speed-unit">×</span>
+        </div>
+        <p class="speed-hint" id="speedHint">正在读取当前视频…</p>
+      </section>
+
+      <div class="controls" aria-label="倍速调节">
+        <button class="control" id="decrease" type="button" disabled>
+          <span class="control-main">−0.1</span>
+          <span class="control-sub">减速</span>
+        </button>
+        <button class="control control-reset" id="reset" type="button" disabled>
+          <span class="control-main">1.0×</span>
+          <span class="control-sub">正常</span>
+        </button>
+        <button class="control" id="increase" type="button" disabled>
+          <span class="control-main">+0.1</span>
+          <span class="control-sub">加速</span>
+        </button>
+      </div>
+
+      <button class="toggle" id="toggle" type="button" disabled>
+        <kbd>Z</kbd>
+        <span>切换正常倍速 / 自定义倍速</span>
+        <span class="toggle-arrow" aria-hidden="true">↔</span>
+      </button>
+
+      <section class="key-guide" aria-label="快捷键说明">
+        <div class="key-item">
+          <kbd>X</kbd>
+          <span>减速 0.1×</span>
+        </div>
+        <div class="key-item">
+          <kbd>C</kbd>
+          <span>提速 0.1×</span>
+        </div>
+        <div class="key-item">
+          <kbd>Z</kbd>
+          <span>正常 / 自定义</span>
+        </div>
+      </section>
+
+      <div class="notice" id="notice" role="status" hidden>
+        <p id="noticeText"></p>
+        <button class="notice-action" id="reloadPage" type="button" hidden>刷新 B 站页面</button>
+      </div>
+
+      <footer class="footer">
+        <span class="footer-dot" aria-hidden="true"></span>
+        按住 X/C 连续调节 · 输入框内不触发
+      </footer>
+    </main>
+
+    <script src="popup.js"></script>
+  </body>
+</html>
